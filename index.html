@@ -1,0 +1,883 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>フラクタル数値精度ラボ — WebGPU</title>
+<style>
+  :root{
+    --bg:#07091a; --panel:rgba(13,17,36,0.86); --line:rgba(167,139,250,0.22);
+    --text:#e6e8f5; --dim:#8b90b3; --accent:#a78bfa; --accent2:#fbbf24; --warn:#f87171;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);
+    font-family:"Hiragino Kaku Gothic ProN","Hiragino Sans","Yu Gothic UI","Noto Sans JP",system-ui,sans-serif}
+  #gpu{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+  #gpu.drag{cursor:grabbing}
+  #gpu.frozen{pointer-events:auto}
+
+  #panel{position:fixed;top:14px;left:14px;width:300px;max-height:calc(100% - 28px);overflow-y:auto;
+    background:var(--panel);backdrop-filter:blur(14px);border:1px solid var(--line);
+    border-radius:14px;padding:16px;transition:transform .25s,opacity .25s;z-index:10}
+  #panel.hidden{transform:translateX(-110%);opacity:0;pointer-events:none}
+  h1{font-size:15px;font-weight:700;letter-spacing:.04em;margin-bottom:12px}
+  .row{margin-bottom:13px}
+  .row.tight{margin-bottom:8px}
+  label{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;color:var(--dim);margin-bottom:5px}
+  label b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+  select{width:100%;padding:8px 10px;border-radius:8px;background:#141936;color:var(--text);
+    border:1px solid var(--line);font-size:13px;outline:none}
+  select#prec{border-color:rgba(251,191,36,.45)}
+  select option:disabled{color:#4b5070}
+  input[type=range]{width:100%;accent-color:var(--accent);height:22px}
+  .btns{display:flex;gap:6px;flex-wrap:wrap}
+  button{flex:1;min-width:54px;padding:8px 2px;border-radius:8px;border:1px solid var(--line);
+    background:#141936;color:var(--text);font-size:12px;cursor:pointer;font-weight:600}
+  button:hover{border-color:var(--accent)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#12102a}
+  .check{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text);cursor:pointer}
+  .check input{accent-color:var(--accent2);width:15px;height:15px}
+  .explain{font-size:11px;color:var(--dim);line-height:1.75;background:rgba(167,139,250,.07);
+    border-left:2px solid var(--accent);padding:8px 10px;border-radius:0 6px 6px 0}
+  .explain b{color:var(--accent2);font-weight:600}
+  .note{font-size:11px;color:var(--dim);line-height:1.8;border-top:1px solid var(--line);
+    padding-top:10px;margin-top:12px}
+
+  #jpad{position:relative;width:100%;aspect-ratio:1;border-radius:10px;cursor:crosshair;
+    background:linear-gradient(rgba(167,139,250,.10) 1px,transparent 1px),
+      linear-gradient(90deg,rgba(167,139,250,.10) 1px,transparent 1px),#0d1128;
+    background-size:20% 20%;border:1px solid var(--line);touch-action:none}
+  #jdot{position:absolute;width:13px;height:13px;border-radius:50%;background:var(--accent2);
+    box-shadow:0 0 10px var(--accent2);transform:translate(-50%,-50%);pointer-events:none}
+
+  #toggle{position:fixed;top:14px;left:14px;z-index:11;width:40px;height:40px;border-radius:10px;
+    background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(10px);
+    color:var(--text);font-size:17px;cursor:pointer;display:none;align-items:center;justify-content:center}
+  #readout{position:fixed;right:14px;bottom:12px;z-index:10;font-size:11px;color:var(--dim);
+    background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(10px);
+    padding:8px 12px;border-radius:8px;font-variant-numeric:tabular-nums;pointer-events:none;
+    text-align:right;line-height:1.8}
+  #readout .mag{color:var(--accent2);font-weight:700;font-size:14px}
+  #readout .over{color:var(--warn)}
+
+  #nogpu{position:fixed;inset:0;display:none;align-items:center;justify-content:center;
+    background:var(--bg);z-index:100;padding:24px;text-align:center}
+  #nogpu h2{font-size:18px;margin-bottom:10px;color:var(--accent2)}
+  #nogpu p{font-size:13.5px;line-height:1.9;color:var(--dim);max-width:440px}
+
+  @media (max-width:640px){
+    #panel{top:auto;bottom:12px;left:12px;right:12px;width:auto;max-height:58vh}
+    #panel.hidden{transform:translateY(120%)}
+    #toggle{top:auto;bottom:12px}
+    #readout{bottom:auto;top:12px}
+  }
+</style>
+</head>
+<body>
+<canvas id="gpu"></canvas>
+<button id="toggle" title="設定を開く">⚙</button>
+
+<div id="panel">
+  <h1>フラクタル数値精度ラボ</h1>
+
+  <div class="row">
+    <label>フラクタルの種類</label>
+    <select id="ftype">
+      <option value="0">マンデルブロ集合</option>
+      <option value="1">ジュリア集合</option>
+      <option value="2">バーニングシップ</option>
+      <option value="3">トリコーン（マンデルバー）</option>
+      <option value="4">ケルティック</option>
+      <option value="5">バッファロー</option>
+      <option value="6">フェニックス</option>
+      <option value="7">ニュートン（z³ − 1）</option>
+      <option value="8">マルチブロ（zⁿ + c）</option>
+      <option value="9">垂直マンデルブロ</option>
+    </select>
+  </div>
+
+  <div class="row">
+    <label>精度モード</label>
+    <select id="prec">
+      <option value="0">① f32 直接（仮数24bit）</option>
+      <option value="1">② double-float 直接（約48bit）</option>
+      <option value="2" selected>③ 摂動法 + f64参照（約53bit）</option>
+      <option value="3">④ 摂動法 + double-double参照（約106bit）</option>
+    </select>
+  </div>
+  <div class="row"><div class="explain" id="explain"></div></div>
+
+  <div class="row" id="presetRow">
+    <label>ディープズーム地点</label>
+    <div class="btns">
+      <button data-mag="0">全体</button>
+      <button data-mag="6">10⁶</button>
+      <button data-mag="9">10⁹</button>
+      <button data-mag="12">10¹²</button>
+      <button data-mag="15">10¹⁵</button>
+      <button data-mag="18">10¹⁸</button>
+    </div>
+  </div>
+
+  <div class="row">
+    <label>反復回数 <b id="itersV">600</b></label>
+    <input type="range" id="iters" min="100" max="20000" step="100" value="600">
+  </div>
+
+  <div class="row tight">
+    <label class="check"><input type="checkbox" id="fastDrag" checked>ドラッグ中は直前画像を移動（再計算しない）</label>
+  </div>
+
+  <div class="row">
+    <label>描画解像度 <b id="scaleNote"></b></label>
+    <select id="scale">
+      <option value="1">100%</option>
+      <option value="0.75">75%</option>
+      <option value="0.5" selected>50%（重い設定向け）</option>
+      <option value="0.33">33%</option>
+    </select>
+  </div>
+
+  <div class="row" id="powerRow" style="display:none">
+    <label>べき指数 n <b id="powerV">3.0</b></label>
+    <input type="range" id="power" min="2" max="8" step="0.1" value="3">
+  </div>
+
+  <div class="row" id="juliaRow" style="display:none">
+    <label>定数 c <b id="juliaV"></b></label>
+    <div id="jpad"><div id="jdot"></div></div>
+    <div style="height:8px"></div>
+    <label class="check"><input type="checkbox" id="anim">定数を周回アニメーション</label>
+  </div>
+
+  <div class="row">
+    <label>カラーパレット</label>
+    <select id="pal">
+      <option value="0">オーロラ</option>
+      <option value="1">溶岩</option>
+      <option value="2">深海</option>
+      <option value="3">エレクトリック</option>
+      <option value="4">モノクローム</option>
+    </select>
+  </div>
+
+  <div class="row">
+    <label>色の周期 <b id="freqV">1.0</b></label>
+    <input type="range" id="freq" min="0.2" max="4" step="0.1" value="1">
+  </div>
+
+  <div class="btns">
+    <button id="reset">リセット</button>
+    <button id="save" class="primary">画像を保存</button>
+  </div>
+
+  <div class="note">
+    ドラッグで移動、ホイール・ピンチ・ダブルクリックでズーム。<br>
+    倍率表示は選択中の精度モードの限界を超えると赤くなります。同じ地点でモードを切り替えると、崩壊と復元の様子を比較できます。<br>
+    ドラッグ中は直前フレームを動かして追従し、指を離したときに再計算します。摂動モードは系列近似で序盤を飛ばします。
+  </div>
+</div>
+
+<div id="readout"><span class="mag">×1.00</span><br><span id="ro2"></span><br><span id="ro3"></span></div>
+
+<div id="nogpu"><div>
+  <h2>WebGPUを利用できません</h2>
+  <p>最新版のChrome / Edge、またはSafari 17以降でお試しください。</p>
+</div></div>
+
+<script type="module">
+/* =======================================================================
+   フラクタル定義
+   perturb: 摂動法が使えるか / df: double-float 直接反復が使えるか
+   ======================================================================= */
+const FRACTALS = {
+  0:{name:'マンデルブロ集合',   cx:-0.60, cy: 0.00, z:1.40, df:true,  perturb:true },
+  1:{name:'ジュリア集合',       cx: 0.00, cy: 0.00, z:1.60, df:true,  perturb:false, julia:[-0.800,0.156]},
+  2:{name:'バーニングシップ',   cx:-0.45, cy:-0.45, z:1.50, df:true,  perturb:false},
+  3:{name:'トリコーン',         cx:-0.30, cy: 0.00, z:1.70, df:true,  perturb:false},
+  4:{name:'ケルティック',       cx:-0.80, cy: 0.00, z:1.60, df:true,  perturb:false},
+  5:{name:'バッファロー',       cx:-0.40, cy:-0.35, z:1.70, df:true,  perturb:false},
+  6:{name:'フェニックス',       cx: 0.00, cy: 0.00, z:1.40, df:true,  perturb:false, julia:[0.5667,-0.5]},
+  7:{name:'ニュートン',         cx: 0.00, cy: 0.00, z:1.80, df:false, perturb:false},
+  8:{name:'マルチブロ',         cx: 0.00, cy: 0.00, z:1.60, df:false, perturb:false},
+  9:{name:'垂直マンデルブロ',   cx:-0.50, cy: 0.00, z:1.60, df:true,  perturb:false},
+};
+const MODES = [
+  {name:'f32 直接', bits:24, limit:5e4,
+   desc:'GPU標準の単精度で座標を直接反復します。仮数24bitのため<b>×5万倍</b>ほどで隣接ピクセルが同じ値に丸められ、画面がブロック状に崩れます。全種類で利用できます。'},
+  {name:'double-float 直接', bits:48, limit:1e12,
+   desc:'f32を2つ組にし、誤差なし加算(two-sum)とDekker分割乗算で<b>約48bit</b>を合成します。多項式型のフラクタルで利用でき、f64相当の深さに届きますが1回の乗算に十数命令かかります。'},
+  {name:'摂動法 + f64参照', bits:53, limit:1e13,
+   desc:'画面中心の軌道 Zₙ をCPUのf64で計算し、GPUは差分 δ のみをf32で反復します。系列近似で序盤の反復を飛ばし、<b>×10¹³</b>まで届きます。マンデルブロ集合専用です。'},
+  {name:'摂動法 + double-double参照', bits:106, limit:1e25,
+   desc:'参照軌道をJS側でdouble-double(<b>約106bit</b>)で計算し、GPUへdouble-floatで渡します。系列近似と合わせて<b>×10²⁵</b>級まで到達します。マンデルブロ集合専用です。'},
+];
+
+const SHADER = /* wgsl */`
+struct U {
+  res    : vec2f,
+  cxdf   : vec2f,
+  cydf   : vec2f,
+  julia  : vec2f,
+  zoom   : f32,
+  iters  : f32,
+  refLen : f32,
+  prec   : f32,
+  pal    : f32,
+  freq   : f32,
+  ftype  : f32,
+  power  : f32,
+  skip   : f32,
+  _pad   : f32,
+  saA    : vec2f,
+  saB    : vec2f,
+  saC    : vec2f,
+  saD    : vec2f,
+  saE    : vec2f,
+};
+@group(0) @binding(0) var<uniform> u : U;
+@group(0) @binding(1) var<storage, read> refOrbit : array<vec4f>;
+
+@vertex
+fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+  var p = array<vec2f,3>(vec2f(-1.0,-1.0), vec2f(3.0,-1.0), vec2f(-1.0,3.0));
+  return vec4f(p[i], 0.0, 1.0);
+}
+
+fn cmul(a : vec2f, b : vec2f) -> vec2f {
+  return vec2f(a.x*b.x - a.y*b.y, a.x*b.y + a.y*b.x);
+}
+fn cdiv(a : vec2f, b : vec2f) -> vec2f {
+  let d = dot(b,b);
+  return vec2f(a.x*b.x + a.y*b.y, a.y*b.x - a.x*b.y) / d;
+}
+fn cpow(z : vec2f, p : f32) -> vec2f {
+  let r = length(z);
+  if (r < 1e-30) { return vec2f(0.0); }
+  let th = atan2(z.y, z.x);
+  let rp = pow(r, p);
+  return vec2f(rp*cos(th*p), rp*sin(th*p));
+}
+
+/* ---------- double-float 演算（f32ペアで約48bit）---------- */
+fn dfSplit(a : f32) -> vec2f { let t = 4097.0*a; let hi = t-(t-a); return vec2f(hi, a-hi); }
+fn twoSum(a : f32, b : f32) -> vec2f { let s=a+b; let bb=s-a; return vec2f(s,(a-(s-bb))+(b-bb)); }
+fn quickTwoSum(a : f32, b : f32) -> vec2f { let s=a+b; return vec2f(s, b-(s-a)); }
+fn twoProd(a : f32, b : f32) -> vec2f {
+  let p = a*b;
+  let sa = dfSplit(a); let sb = dfSplit(b);
+  return vec2f(p, ((sa.x*sb.x - p) + sa.x*sb.y + sa.y*sb.x) + sa.y*sb.y);
+}
+fn dfAdd(a : vec2f, b : vec2f) -> vec2f {
+  let s = twoSum(a.x, b.x);
+  return quickTwoSum(s.x, s.y + a.y + b.y);
+}
+fn dfMul(a : vec2f, b : vec2f) -> vec2f {
+  let p = twoProd(a.x, b.x);
+  return quickTwoSum(p.x, p.y + a.x*b.y + a.y*b.x);
+}
+fn dfAbs(a : vec2f) -> vec2f { if (a.x < 0.0) { return -a; } return a; }
+
+/* ---------- 配色 ---------- */
+fn cosPal(t : f32, a : vec3f, b : vec3f, c : vec3f, d : vec3f) -> vec3f {
+  return a + b * cos(6.2831853 * (c*t + d));
+}
+fn palette(t : f32, id : i32) -> vec3f {
+  switch (id) {
+    case 0: { return cosPal(t, vec3f(0.5), vec3f(0.5), vec3f(1.0), vec3f(0.00,0.33,0.67)); }
+    case 1: { return cosPal(t, vec3f(0.5), vec3f(0.5), vec3f(1.0,1.0,0.5), vec3f(0.00,0.15,0.30)); }
+    case 2: { return cosPal(t, vec3f(0.35,0.45,0.60), vec3f(0.45,0.45,0.40), vec3f(1.0), vec3f(0.55,0.45,0.25)); }
+    case 3: { return cosPal(t, vec3f(0.5), vec3f(0.5), vec3f(2.0,1.0,1.0), vec3f(0.50,0.20,0.25)); }
+    default:{ let v = 0.5 + 0.5*cos(6.2831853*t); return vec3f(v); }
+  }
+}
+fn inMandelBulbs(c : vec2f) -> bool {
+  let x = c.x; let y = c.y;
+  let x1 = x + 1.0;
+  if (x1*x1 + y*y < 0.0625) { return true; }
+  let xm = x - 0.25;
+  let q = xm*xm + y*y;
+  return q * (q + xm) < 0.25 * y * y;
+}
+
+fn shade(escaped : bool, n : f32, m : f32, pw : f32) -> vec4f {
+  if (!escaped) { return vec4f(0.0, 0.005, 0.02, 1.0); }
+  let mu = n + 1.0 - log2(max(log2(max(m,4.0))*0.5, 1e-6)) / log2(max(pw,1.2));
+  var col = palette(mu * 0.017 * u.freq, i32(u.pal));
+  col *= 0.75 + 0.25*smoothstep(0.0, 6.0, mu);
+  return vec4f(pow(max(col, vec3f(0.0)), vec3f(0.9)), 1.0);
+}
+
+fn newtonFrac(p : vec2f, maxIter : u32) -> vec3f {
+  var z = p;
+  let roots = array<vec2f,3>(vec2f(1.0,0.0), vec2f(-0.5,0.8660254), vec2f(-0.5,-0.8660254));
+  var rootIdx = -1;
+  var n = 0u;
+  for (var i = 0u; i < maxIter; i++) {
+    n = i;
+    let z2 = cmul(z,z);
+    z = z - cdiv(cmul(z2,z) - vec2f(1.0,0.0), 3.0*z2);
+    for (var k = 0; k < 3; k++) {
+      if (dot(z-roots[k], z-roots[k]) < 1e-8) { rootIdx = k; break; }
+    }
+    if (rootIdx >= 0) { break; }
+  }
+  if (rootIdx < 0) { return vec3f(0.0); }
+  let base = palette(f32(rootIdx)/3.0 + 0.08, i32(u.pal));
+  return base * clamp(pow(0.955, f32(n)*1.6*u.freq), 0.06, 1.0);
+}
+
+@fragment
+fn fs(@builtin(position) frag : vec4f) -> @location(0) vec4f {
+  let uv = (frag.xy - 0.5*u.res) / u.res.y;
+  let dc = vec2f(uv.x, -uv.y) * 2.0 * u.zoom;
+  let maxIter = u32(u.iters);
+  let prec = i32(u.prec);
+  let ft = i32(u.ftype);
+  var escaped = false;
+  var mm = 0.0;
+  var n = 0u;
+
+  /* ================= ③④ 摂動法（マンデルブロ集合） ================= */
+  if (prec >= 2) {
+    if (u.zoom > 1.0e-4 && inMandelBulbs(vec2f(u.cxdf.x, u.cydf.x) + dc)) {
+      return vec4f(0.0, 0.005, 0.02, 1.0);
+    }
+    let refLen = u32(u.refLen);
+    let useLo = (prec == 3);
+    var dz = vec2f(0.0);
+    var z  = vec2f(0.0);
+    var m  = 0u;
+    var i0 = 0u;
+    let skip = min(u32(u.skip), maxIter);
+    if (skip > 0u && skip + 2u < refLen) {
+      dz = u.saE;
+      dz = cmul(dz, dc) + u.saD;
+      dz = cmul(dz, dc) + u.saC;
+      dz = cmul(dz, dc) + u.saB;
+      dz = cmul(dz, dc) + u.saA;
+      dz = cmul(dz, dc);
+      m = skip;
+      i0 = skip;
+      let Rn0 = refOrbit[m];
+      z = Rn0.xy + dz;
+      if (useLo) { z += Rn0.zw; }
+      mm = dot(z,z);
+      if (mm > 65536.0) { return shade(true, f32(i0), mm, 2.0); }
+    }
+    for (var i = i0; i < maxIter; i++) {
+      let R = refOrbit[m];
+      var term = cmul(R.xy, dz);
+      if (useLo) { term += cmul(R.zw, dz); }
+      dz = 2.0*term + cmul(dz,dz) + dc;
+      m++;
+      let Rn = refOrbit[m];
+      z = Rn.xy + dz;
+      if (useLo) { z += Rn.zw; }
+      mm = dot(z,z);
+      if (mm > 65536.0) { n = i; escaped = true; break; }
+      if (mm < dot(dz,dz) || m + 1u >= refLen) { dz = z; m = 0u; }
+    }
+    return shade(escaped, f32(n), mm, 2.0);
+  }
+
+  /* ================= ② double-float 直接 ================= */
+  if (prec == 1) {
+    let pr_re = dfAdd(u.cxdf, vec2f(dc.x, 0.0));
+    let pr_im = dfAdd(u.cydf, vec2f(dc.y, 0.0));
+    if (ft == 0 && inMandelBulbs(vec2f(pr_re.x, pr_im.x))) {
+      return vec4f(0.0, 0.005, 0.02, 1.0);
+    }
+    var cr : vec2f; var ci : vec2f;
+    var zr : vec2f; var zi : vec2f;
+    if (ft == 1 || ft == 6) {                 // ジュリア型: z0 = 座標, c = 定数
+      cr = vec2f(u.julia.x, 0.0); ci = vec2f(u.julia.y, 0.0);
+      zr = pr_re; zi = pr_im;
+    } else {                                   // マンデルブロ型: z0 = 0, c = 座標
+      cr = pr_re; ci = pr_im;
+      zr = vec2f(0.0); zi = vec2f(0.0);
+    }
+    var qr = vec2f(0.0); var qi = vec2f(0.0);  // フェニックス用 1つ前の z
+    var chkR = zr; var chkI = zi; var period = 8u;
+
+    for (var i = 0u; i < maxIter; i++) {
+      let r2 = dfMul(zr, zr);
+      let i2 = dfMul(zi, zi);
+      let ri = dfMul(zr, zi);
+      let diff = dfAdd(r2, -i2);
+      var nr : vec2f; var ni : vec2f;
+      switch (ft) {
+        case 0, 1: { nr = dfAdd(diff, cr);          ni = dfAdd(ri*2.0, ci); }
+        case 2:    { nr = dfAdd(diff, cr);          ni = dfAdd(dfAbs(ri)*2.0, ci); }
+        case 3:    { nr = dfAdd(diff, cr);          ni = dfAdd(-(ri*2.0), ci); }
+        case 4:    { nr = dfAdd(dfAbs(diff), cr);   ni = dfAdd(ri*2.0, ci); }
+        case 5:    { nr = dfAdd(dfAbs(diff), cr);   ni = dfAdd(-(dfAbs(ri)*2.0), ci); }
+        case 6:    { // z² + Re(c) + Im(c)·z_prev
+          nr = dfAdd(dfAdd(diff, cr), dfMul(qr, ci));
+          ni = dfAdd(ri*2.0, dfMul(qi, ci));
+          qr = zr; qi = zi;
+        }
+        default:   { // 垂直: |x|·y は符号調整のみで得られる
+          var v = ri; if (zr.x < 0.0) { v = -v; }
+          nr = dfAdd(diff, cr);                     ni = dfAdd(-(v*2.0), ci);
+        }
+      }
+      zr = nr; zi = ni;
+      mm = zr.x*zr.x + zi.x*zi.x;
+      if (mm > 65536.0) { n = i; escaped = true; break; }
+      if ((i & (period - 1u)) == 0u) { chkR = zr; chkI = zi; if (period < 64u) { period = period << 1u; } }
+      else {
+        let dx = zr.x - chkR.x; let dy = zi.x - chkI.x;
+        if (dx*dx + dy*dy < 1e-24) { break; }
+      }
+    }
+    return shade(escaped, f32(n), mm, 2.0);
+  }
+
+  /* ================= ① f32 直接（全種類） ================= */
+  let p = vec2f(u.cxdf.x, u.cydf.x) + dc;
+  if (ft == 7) { return vec4f(newtonFrac(p, maxIter), 1.0); }
+  if (ft == 0 && inMandelBulbs(p)) { return vec4f(0.0, 0.005, 0.02, 1.0); }
+
+  var z : vec2f; var c : vec2f;
+  if (ft == 1 || ft == 6) { z = p; c = u.julia; } else { z = vec2f(0.0); c = p; }
+  var zp = vec2f(0.0);
+  var chk = z;
+  var period = 8u;
+  for (var i = 0u; i < maxIter; i++) {
+    var zn : vec2f;
+    switch (ft) {
+      case 0, 1: { zn = cmul(z,z) + c; }
+      case 2: { let a = abs(z); zn = vec2f(a.x*a.x - a.y*a.y, 2.0*a.x*a.y) + c; }
+      case 3: { zn = vec2f(z.x*z.x - z.y*z.y, -2.0*z.x*z.y) + c; }
+      case 4: { zn = vec2f(abs(z.x*z.x - z.y*z.y), 2.0*z.x*z.y) + c; }
+      case 5: { zn = vec2f(abs(z.x*z.x - z.y*z.y), -2.0*abs(z.x*z.y)) + c; }
+      case 6: { zn = cmul(z,z) + vec2f(c.x, 0.0) + c.y*zp; zp = z; }
+      case 8: { zn = cpow(z, u.power) + c; }
+      default:{ zn = vec2f(z.x*z.x - z.y*z.y, -2.0*abs(z.x)*z.y) + c; }
+    }
+    z = zn;
+    mm = dot(z,z);
+    if (mm > 65536.0) { n = i; escaped = true; break; }
+    if ((i & (period - 1u)) == 0u) { chk = z; if (period < 64u) { period = period << 1u; } }
+    else if (dot(z - chk, z - chk) < 1e-20) { break; }
+  }
+  var pw = 2.0;
+  if (ft == 8) { pw = u.power; }
+  return shade(escaped, f32(n), mm, pw);
+}
+`;
+
+/* =======================================================================
+   double-double 演算（JS / f64ペアで約106bit）
+   ======================================================================= */
+const SPLITTER = 134217729; // 2^27 + 1
+const twoSumJ=(a,b)=>{const s=a+b,bb=s-a;return [s,(a-(s-bb))+(b-bb)];};
+const qTwoSum=(a,b)=>{const s=a+b;return [s,b-(s-a)];};
+const splitJ=a=>{const t=SPLITTER*a,hi=t-(t-a);return [hi,a-hi];};
+const twoProdJ=(a,b)=>{const p=a*b,[ah,al]=splitJ(a),[bh,bl]=splitJ(b);
+  return [p,((ah*bh-p)+ah*bl+al*bh)+al*bl];};
+const ddAdd=(a,b)=>{const s=twoSumJ(a[0],b[0]);return qTwoSum(s[0],s[1]+a[1]+b[1]);};
+const ddMul=(a,b)=>{const p=twoProdJ(a[0],b[0]);return qTwoSum(p[0],p[1]+a[0]*b[1]+a[1]*b[0]);};
+const ddSub=(a,b)=>ddAdd(a,[-b[0],-b[1]]);
+const ddNum=x=>[x,0];
+
+/* =======================================================================
+   状態
+   ======================================================================= */
+// 自動深掘り探索で得た、10⁻¹⁹スケールまで構造が続くマンデルブロ境界近傍点
+const DEEP = {
+  cx:[-0.7350302948702744,  -2.1918032734836555e-17],
+  cy:[ 0.14381955068404792,  2.9025307431369923e-18],
+};
+const ZOOM_MIN = 1e-26, MAX_ITER = 20000;
+const st = {
+  ftype:0, cx:[-0.6,0], cy:[0,0], zoom:1.4, homeZ:1.4,
+  iters:600, pal:0, freq:1, prec:2, scale:0.5, power:3,
+  jx:-0.8, jy:0.156, anim:false, phase:0, fastDrag:true, dragging:false,
+};
+
+/* =======================================================================
+   WebGPU
+   ======================================================================= */
+const canvas = document.getElementById('gpu');
+let device, ctx, pipeline, ubuf, refBuf, bind, dirty = true;
+const uData = new Float32Array(64);
+let raf = 0, lastT = 0;
+let saSkip = 0;
+const saA=[0,0], saB=[0,0], saC=[0,0], saD=[0,0], saE=[0,0];
+function poke(){
+  dirty = true;
+  if (!raf) raf = requestAnimationFrame(loop);
+}
+
+async function init(){
+  if(!navigator.gpu) throw 0;
+  const adapter = await navigator.gpu.requestAdapter();
+  if(!adapter) throw 0;
+  device = await adapter.requestDevice();
+  ctx = canvas.getContext('webgpu');
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({device, format, alphaMode:'opaque'});
+  const mod = device.createShaderModule({code:SHADER});
+  pipeline = device.createRenderPipeline({
+    layout:'auto',
+    vertex:{module:mod, entryPoint:'vs'},
+    fragment:{module:mod, entryPoint:'fs', targets:[{format}]},
+  });
+  ubuf   = device.createBuffer({size:256, usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+  refBuf = device.createBuffer({size:(MAX_ITER+2)*16, usage:GPUBufferUsage.STORAGE|GPUBufferUsage.COPY_DST});
+  bind = device.createBindGroup({layout:pipeline.getBindGroupLayout(0),
+    entries:[{binding:0,resource:{buffer:ubuf}},{binding:1,resource:{buffer:refBuf}}]});
+  resize();
+  poke();
+}
+
+function resize(){
+  if(st.dragging){ st.dragging=false; clearFreezePreview(); }
+  const dpr = Math.min(devicePixelRatio||1,2)*st.scale;
+  const w = Math.max(1,Math.round(canvas.clientWidth*dpr));
+  const h = Math.max(1,Math.round(canvas.clientHeight*dpr));
+  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;poke();}
+  $('scaleNote').textContent = `${canvas.width}×${canvas.height}`;
+}
+addEventListener('resize', resize);
+
+const orbit = new Float32Array((MAX_ITER+2)*4);
+let refLen = 1;
+let orbitKey = '';
+let saKey = '';
+function resetSeries(){
+  saSkip=0; saA[0]=saA[1]=saB[0]=saB[1]=saC[0]=saC[1]=saD[0]=saD[1]=saE[0]=saE[1]=0;
+  saKey='';
+}
+function computeSeries(){
+  const H=Math.max(1,canvas.height), W=Math.max(1,canvas.width);
+  const key=orbitKey+'|'+st.zoom+'|'+W+'x'+H;
+  if(key===saKey) return;
+  saKey=key;
+  resetSeries();
+  saKey=key;
+  if(refLen<8) return;
+  const r=st.zoom*Math.hypot(W/H,1)*1.05;
+  const pix=2*st.zoom/H;
+  let Ax=0,Ay=0,Bx=0,By=0,Cx=0,Cy=0,Dx=0,Dy=0,Ex=0,Ey=0;
+  let best=0, bA=[0,0],bB=[0,0],bC=[0,0],bD=[0,0],bE=[0,0];
+  const lim=Math.min(refLen-3, st.iters-2);
+  for(let m=0;m<lim;m++){
+    const Zx=orbit[m*4], Zy=orbit[m*4+1];
+    const Z2=Zx*Zx+Zy*Zy;
+    if(m===0){
+      Ax=1; Ay=0; Bx=By=Cx=Cy=Dx=Dy=Ex=Ey=0;
+      best=1; bA=[1,0]; bB=[0,0]; bC=[0,0]; bD=[0,0]; bE=[0,0];
+      continue;
+    }
+    if(!(Z2>1e-12 && Z2<1e8)) break;
+    const A2x=Ax*Ax-Ay*Ay, A2y=2*Ax*Ay;
+    const ABx=Ax*Bx-Ay*By, ABy=Ax*By+Ay*Bx;
+    const ACx=Ax*Cx-Ay*Cy, ACy=Ax*Cy+Ay*Cx;
+    const ADx=Ax*Dx-Ay*Dy, ADy=Ax*Dy+Ay*Dx;
+    const B2x=Bx*Bx-By*By, B2y=2*Bx*By;
+    const BCx=Bx*Cx-By*Cy, BCy=Bx*Cy+By*Cx;
+    let nAx=2*(Zx*Ax-Zy*Ay)+1, nAy=2*(Zx*Ay+Zy*Ax);
+    let nBx=2*(Zx*Bx-Zy*By)+A2x, nBy=2*(Zx*By+Zy*Bx)+A2y;
+    let nCx=2*(Zx*Cx-Zy*Cy)+2*ABx, nCy=2*(Zx*Cy+Zy*Cx)+2*ABy;
+    let nDx=2*(Zx*Dx-Zy*Dy)+2*ACx+B2x, nDy=2*(Zx*Dy+Zy*Dx)+2*ACy+B2y;
+    let nEx=2*(Zx*Ex-Zy*Ey)+2*ADx+2*BCx, nEy=2*(Zx*Ey+Zy*Ex)+2*ADy+2*BCy;
+    if(!Number.isFinite(nAx+nBx+nCx+nDx+nEx)) break;
+    if(Math.hypot(nAx,nAy)>1e16 || Math.hypot(nEx,nEy)>1e20) break;
+    Ax=nAx;Ay=nAy;Bx=nBx;By=nBy;Cx=nCx;Cy=nCy;Dx=nDx;Dy=nDy;Ex=nEx;Ey=nEy;
+    const r2=r*r, r3=r2*r, r4=r2*r2, r5=r4*r;
+    const t1=Math.hypot(Ax,Ay)*r;
+    const tail=Math.hypot(Bx,By)*r2+Math.hypot(Cx,Cy)*r3+Math.hypot(Dx,Dy)*r4+Math.hypot(Ex,Ey)*r5;
+    if(t1>1e-30 && tail < 0.05*t1 && tail < 4*pix){
+      best=m+1; bA=[Ax,Ay];bB=[Bx,By];bC=[Cx,Cy];bD=[Dx,Dy];bE=[Ex,Ey];
+    }
+    if(Z2>1e4) break;
+  }
+  saSkip=best;
+  saA[0]=bA[0];saA[1]=bA[1]; saB[0]=bB[0];saB[1]=bB[1];
+  saC[0]=bC[0];saC[1]=bC[1]; saD[0]=bD[0];saD[1]=bD[1];
+  saE[0]=bE[0];saE[1]=bE[1];
+}
+function computeReference(itersNow){
+  if(st.prec < 2){ refLen = 1; orbitKey = ''; resetSeries(); return; }
+  const n = Math.min(itersNow+1, MAX_ITER);
+  const key = st.prec+'|'+n+'|'+st.cx[0]+','+st.cx[1]+'|'+st.cy[0]+','+st.cy[1];
+  if(key !== orbitKey){
+    orbitKey = key;
+    orbit.fill(0,0,4);
+    let k = 1;
+    if(st.prec === 3){
+      let zx=[0,0], zy=[0,0];
+      for(let i=0;i<n;i++){
+        const r2=ddMul(zx,zx), i2=ddMul(zy,zy), ri=ddMul(zx,zy);
+        zy = ddAdd([ri[0]*2, ri[1]*2], st.cy);
+        zx = ddAdd(ddSub(r2,i2), st.cx);
+        const hx=Math.fround(zx[0]), hy=Math.fround(zy[0]);
+        orbit[k*4]=hx; orbit[k*4+1]=hy;
+        orbit[k*4+2]=Math.fround((zx[0]-hx)+zx[1]);
+        orbit[k*4+3]=Math.fround((zy[0]-hy)+zy[1]);
+        k++;
+        if(zx[0]*zx[0]+zy[0]*zy[0] > 1e10) break;
+      }
+    } else {
+      const cx=st.cx[0], cy=st.cy[0];
+      let zx=0, zy=0;
+      for(let i=0;i<n;i++){
+        const nx = zx*zx - zy*zy + cx;
+        zy = 2*zx*zy + cy; zx = nx;
+        orbit[k*4]=zx; orbit[k*4+1]=zy; orbit[k*4+2]=0; orbit[k*4+3]=0;
+        k++;
+        if(zx*zx+zy*zy > 1e10) break;
+      }
+    }
+    refLen = k;
+    device.queue.writeBuffer(refBuf, 0, orbit.subarray(0, k*4));
+  }
+  computeSeries();
+}
+
+function render(){
+  if(!st.dragging) clearFreezePreview();
+  computeReference(st.iters);
+  let jx=st.jx, jy=st.jy;
+  if(st.anim){
+    const r=Math.hypot(jx,jy)||0.7885, a=Math.atan2(jy,jx)+st.phase;
+    jx=r*Math.cos(a); jy=r*Math.sin(a);
+  }
+  const hx=Math.fround(st.cx[0]), hy=Math.fround(st.cy[0]);
+  uData[0]=canvas.width; uData[1]=canvas.height;
+  uData[2]=hx; uData[3]=Math.fround((st.cx[0]-hx)+st.cx[1]);
+  uData[4]=hy; uData[5]=Math.fround((st.cy[0]-hy)+st.cy[1]);
+  uData[6]=jx; uData[7]=jy;
+  uData[8]=st.zoom; uData[9]=Math.min(st.iters,MAX_ITER); uData[10]=refLen; uData[11]=st.prec;
+  uData[12]=st.pal; uData[13]=st.freq; uData[14]=st.ftype; uData[15]=st.power;
+  uData[16]=saSkip; uData[17]=0;
+  uData[18]=saA[0]; uData[19]=saA[1];
+  uData[20]=saB[0]; uData[21]=saB[1];
+  uData[22]=saC[0]; uData[23]=saC[1];
+  uData[24]=saD[0]; uData[25]=saD[1];
+  uData[26]=saE[0]; uData[27]=saE[1];
+  device.queue.writeBuffer(ubuf, 0, uData);
+  const enc = device.createCommandEncoder();
+  const pass = enc.beginRenderPass({colorAttachments:[{
+    view:ctx.getCurrentTexture().createView(),
+    loadOp:'clear', clearValue:{r:0,g:0,b:0,a:1}, storeOp:'store'}]});
+  pass.setPipeline(pipeline); pass.setBindGroup(0,bind); pass.draw(3); pass.end();
+  device.queue.submit([enc.finish()]);
+}
+
+function loop(t){
+  raf=0;
+  const dt=Math.min((t-lastT)/1000,0.1); lastT=t;
+  const anim=st.anim && (st.ftype===1||st.ftype===6);
+  if(anim){ st.phase += dt*0.35; dirty=true; }
+  if(dirty){ render(); dirty=false; updateReadout(); }
+  if(anim) raf=requestAnimationFrame(loop);
+}
+
+/* =======================================================================
+   操作
+   ======================================================================= */
+const ptrs=new Map(); let pinchDist=0;
+let freeze=null;
+const perPx=()=>2*st.zoom/canvas.height;
+function offsetAt(px,py){
+  const r=canvas.getBoundingClientRect(), dpr=canvas.width/r.width;
+  return [((px-r.left)*dpr-canvas.width/2)*perPx(), -((py-r.top)*dpr-canvas.height/2)*perPx()];
+}
+function clearFreezePreview(){
+  canvas.style.transform='';
+  canvas.style.transformOrigin='';
+  canvas.classList.remove('frozen');
+  freeze=null;
+}
+function applyFreezePreview(){
+  if(!st.fastDrag || !freeze){ canvas.style.transform=''; return; }
+  const W=canvas.clientWidth, H=canvas.clientHeight;
+  if(H<=0) return;
+  const s=freeze.zoom/st.zoom;
+  const cssPerPx=2*st.zoom/H;
+  const cxd=(freeze.cx[0]-st.cx[0])+(freeze.cx[1]-st.cx[1]);
+  const cyd=(freeze.cy[0]-st.cy[0])+(freeze.cy[1]-st.cy[1]);
+  const tx=W*0.5*(1-s)+cxd/cssPerPx;
+  const ty=H*0.5*(1-s)-cyd/cssPerPx;
+  canvas.style.transformOrigin='0 0';
+  canvas.style.transform=`matrix(${s},0,0,${s},${tx},${ty})`;
+}
+function zoomAt(px,py,factor){
+  const [ox,oy]=offsetAt(px,py);
+  const nz=Math.max(ZOOM_MIN,Math.min(4,st.zoom*factor));
+  const k=1-nz/st.zoom;
+  st.cx=ddAdd(st.cx,ddNum(ox*k)); st.cy=ddAdd(st.cy,ddNum(oy*k));
+  st.zoom=nz;
+  if(st.fastDrag && st.dragging && freeze){ applyFreezePreview(); updateReadout(); }
+  else poke();
+}
+canvas.addEventListener('pointerdown',e=>{
+  canvas.setPointerCapture(e.pointerId);
+  ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(ptrs.size===2){const[a,b]=[...ptrs.values()];pinchDist=Math.hypot(a.x-b.x,a.y-b.y);}
+  canvas.classList.add('drag');
+  st.dragging = true;
+  if(st.fastDrag && !freeze){
+    freeze={cx:st.cx.slice(), cy:st.cy.slice(), zoom:st.zoom};
+    canvas.classList.add('frozen');
+  }
+  if(matchMedia('(max-width:640px)').matches) setPanel(false);
+});
+canvas.addEventListener('pointermove',e=>{
+  if(!ptrs.has(e.pointerId))return;
+  const prev=ptrs.get(e.pointerId);
+  ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(ptrs.size===1){
+    const dpr=canvas.width/canvas.getBoundingClientRect().width;
+    st.cx=ddAdd(st.cx,ddNum(-(e.clientX-prev.x)*dpr*perPx()));
+    st.cy=ddAdd(st.cy,ddNum( (e.clientY-prev.y)*dpr*perPx()));
+    if(st.fastDrag && freeze){ applyFreezePreview(); updateReadout(); }
+    else poke();
+  }else if(ptrs.size===2){
+    const[a,b]=[...ptrs.values()], d=Math.hypot(a.x-b.x,a.y-b.y);
+    if(pinchDist>0) zoomAt((a.x+b.x)/2,(a.y+b.y)/2,pinchDist/d);
+    pinchDist=d;
+  }
+});
+const endPtr=e=>{
+  ptrs.delete(e.pointerId); pinchDist=0;
+  if(!ptrs.size){
+    canvas.classList.remove('drag');
+    if(st.dragging){
+      st.dragging=false;
+      clearFreezePreview();
+      poke();
+    }
+  }
+};
+canvas.addEventListener('pointerup',endPtr);
+canvas.addEventListener('pointercancel',endPtr);
+canvas.addEventListener('wheel',e=>{e.preventDefault();zoomAt(e.clientX,e.clientY,Math.exp(e.deltaY*0.0012));},{passive:false});
+canvas.addEventListener('dblclick',e=>zoomAt(e.clientX,e.clientY,0.5));
+
+/* =======================================================================
+   UI
+   ======================================================================= */
+function $(id){ return document.getElementById(id); }
+
+function allowedPrec(){
+  const F = FRACTALS[st.ftype];
+  return [true, F.df, F.perturb, F.perturb];
+}
+function syncPrecOptions(){
+  const ok = allowedPrec();
+  const sel = $('prec');
+  [...sel.options].forEach((o,i)=>{ o.disabled = !ok[i]; });
+  if(!ok[st.prec]){
+    for(let i=ok.length-1;i>=0;i--) if(ok[i]){ st.prec=i; break; }
+  }
+  sel.value = String(st.prec);
+  $('explain').innerHTML = MODES[st.prec].desc;
+}
+function goHome(){
+  const F=FRACTALS[st.ftype];
+  st.cx=ddNum(F.cx); st.cy=ddNum(F.cy); st.zoom=F.z; st.homeZ=F.z; st.phase=0;
+  if(F.julia){ [st.jx,st.jy]=F.julia; placeDot(); }
+  poke();
+}
+$('ftype').addEventListener('change',e=>{
+  st.ftype=+e.target.value;
+  const F=FRACTALS[st.ftype];
+  $('juliaRow').style.display = F.julia?'':'none';
+  $('powerRow').style.display = (st.ftype===8)?'':'none';
+  $('presetRow').style.display = F.perturb?'':'none';
+  syncPrecOptions();
+  st.iters=Math.min(st.iters,1500); $('iters').value=st.iters; $('itersV').textContent=st.iters;
+  goHome();
+});
+$('prec').addEventListener('change',e=>{
+  const v=+e.target.value;
+  if(!allowedPrec()[v]){ syncPrecOptions(); return; }
+  st.prec=v; $('explain').innerHTML=MODES[v].desc; poke();
+});
+$('iters').addEventListener('input',e=>{st.iters=+e.target.value;$('itersV').textContent=st.iters;poke();});
+$('pal').addEventListener('change',e=>{st.pal=+e.target.value;poke();});
+$('freq').addEventListener('input',e=>{st.freq=+e.target.value;$('freqV').textContent=st.freq.toFixed(1);poke();});
+$('power').addEventListener('input',e=>{st.power=+e.target.value;$('powerV').textContent=st.power.toFixed(1);poke();});
+$('anim').addEventListener('change',e=>{st.anim=e.target.checked;poke();});
+$('fastDrag').addEventListener('change',e=>{
+  st.fastDrag=e.target.checked;
+  if(!st.fastDrag) clearFreezePreview();
+  poke();
+});
+$('scale').addEventListener('change',e=>{st.scale=+e.target.value;resize();});
+$('reset').addEventListener('click',goHome);
+
+const PRESET_ITERS={6:1500,9:3000,12:6000,15:12000,18:20000};
+document.querySelectorAll('[data-mag]').forEach(b=>b.addEventListener('click',()=>{
+  const p=+b.dataset.mag;
+  if(p===0){ goHome(); st.iters=600; }
+  else{
+    st.cx=DEEP.cx.slice(); st.cy=DEEP.cy.slice();
+    st.zoom=1.4/Math.pow(10,p); st.homeZ=1.4;
+    st.iters=PRESET_ITERS[p];
+  }
+  $('iters').value=st.iters; $('itersV').textContent=st.iters; poke();
+}));
+
+$('save').addEventListener('click',()=>{
+  render();
+  canvas.toBlob(b=>{
+    if(!b)return;
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(b);
+    a.download=`${FRACTALS[st.ftype].name}-mode${st.prec+1}.png`;
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  });
+});
+
+/* ジュリア定数パッド */
+const jpad=$('jpad'); const JR=1.5;
+function placeDot(){
+  $('jdot').style.left=((st.jx/JR+1)/2*100)+'%';
+  $('jdot').style.top =((1-st.jy/JR)/2*100)+'%';
+  $('juliaV').textContent=`${st.jx<0?'−':''}${Math.abs(st.jx).toFixed(3)} ${st.jy<0?'−':'+'} ${Math.abs(st.jy).toFixed(3)}i`;
+}
+function padSet(e){
+  const r=jpad.getBoundingClientRect();
+  st.jx=Math.max(-JR,Math.min(JR,((e.clientX-r.left)/r.width*2-1)*JR));
+  st.jy=Math.max(-JR,Math.min(JR,(1-(e.clientY-r.top)/r.height*2)*JR));
+  st.phase=0; placeDot(); poke();
+}
+let padDown=false;
+jpad.addEventListener('pointerdown',e=>{padDown=true;jpad.setPointerCapture(e.pointerId);padSet(e);});
+jpad.addEventListener('pointermove',e=>{if(padDown)padSet(e);});
+jpad.addEventListener('pointerup',()=>padDown=false);
+placeDot();
+
+const panel=$('panel'), toggle=$('toggle');
+function setPanel(open){panel.classList.toggle('hidden',!open);toggle.style.display=open?'none':'flex';}
+toggle.addEventListener('click',()=>setPanel(true));
+if(matchMedia('(max-width:640px)').matches) setPanel(false);
+
+function fmtMag(m){
+  if(m<1e4) return m.toFixed(2);
+  const e=Math.floor(Math.log10(m));
+  return (m/Math.pow(10,e)).toFixed(2)+'×10'+String(e).replace(/\d/g,d=>'⁰¹²³⁴⁵⁶⁷⁸⁹'[d]);
+}
+function updateReadout(){
+  const mag=st.homeZ/st.zoom, M=MODES[st.prec], over=mag>M.limit;
+  const el=document.querySelector('#readout .mag');
+  el.textContent='×'+fmtMag(mag);
+  el.className = over?'mag over':'mag';
+  $('ro2').textContent=`${FRACTALS[st.ftype].name} · ${M.name}（${M.bits}bit）`;
+  $('ro3').innerHTML = over
+    ? `<span style="color:var(--warn)">▲ 限界 ×${fmtMag(M.limit)} を超過</span>`
+    : `反復 ${st.iters}${st.prec>=2?` · 参照 ${refLen}点${saSkip?` · SA ${saSkip}`:''}`:''}`;
+}
+
+syncPrecOptions();
+init().catch(()=>{$('nogpu').style.display='flex';});
+</script>
+</body>
+</html>
