@@ -1,14 +1,10 @@
 # フラクタル数値精度ラボ — WebGPU
 
 ブラウザの WebGPU だけで、マンデルブロ集合などを深ズームする実験用ビューアです。  
-単精度の崩壊、double-float、摂動法、double-double 参照軌道を同じ地点で切り替えて比較できます。
+単精度の崩壊、double-float、摂動法、double-double 参照軌道を同じ地点で切り替えて比較できます。サーバー不要・インストール不要、`index.html` を開くだけで使えます。
 
-## 開き方
-
-1. 最新の Chrome / Edge、または Safari 17 以降
-2. `index.html` をそのまま開く（ローカルサーバ不要）
-
-GitHub Pages に載せる場合は、このリポジトリのルートを Pages ソースにしてください。公開 URL は `https://<user>.github.io/<repo>/` になります。
+**🔗 デモを開く：** [https://celestial-globe.github.io/webgpu-fractal-precision-lab/](https://celestial-globe.github.io/webgpu-fractal-precision-lab/)  
+（Pages を有効にしたあとで開きます）
 
 ## 精度モード
 
@@ -41,6 +37,30 @@ GitHub Pages に載せる場合は、このリポジトリのルートを Pages 
 
 右下の表示に参照軌道の点数と `SA`（飛ばした反復数）が出ます。
 
+## 使い方
+
+1. 最新の Chrome / Edge、または Safari 17 以降で `index.html` を開く
+2. 精度モードとフラクタル種類を切り替えて、同じ地点での崩壊と復元を比較する
+
+## ローカルで動かす
+
+```bash
+git clone https://github.com/Celestial-globe/webgpu-fractal-precision-lab.git
+cd webgpu-fractal-precision-lab
+# index.html をダブルクリックして開くだけ
+```
+
+## GitHub Pages で公開する
+
+1. GitHub のリポジトリ画面で **Settings → Pages** を開く
+2. Source を Deploy from a branch にし、Branch を `main` / `/(root)` に設定して保存
+3. 数分後、https://celestial-globe.github.io/webgpu-fractal-precision-lab/ でアクセス可能になります
+
+## 技術
+
+- 依存ライブラリなし。素の HTML / CSS / JavaScript / WGSL のみ
+- 計算はブラウザ内のみ。外部サーバーには送信しません
+
 ## ライセンス
 
-MIT
+[MIT License](LICENSE)
